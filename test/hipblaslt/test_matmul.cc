@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "hipdnn_ep/core/ort_api.h"
+#include "test_platform.h"
 
 #ifndef HIPDNN_EP_LIB_PATH
 #define HIPDNN_EP_LIB_PATH "./libhipdnn_ep.so"
@@ -51,7 +52,7 @@ class HipDNNMatMulTest : public ::testing::Test {
     // Register EP
     const char* lib_path = HIPDNN_EP_LIB_PATH;
     OrtStatus* status =
-        Ort::GetApi().RegisterExecutionProviderLibrary(*env_, "HipDNN", lib_path);
+        Ort::GetApi().RegisterExecutionProviderLibrary(*env_, "HipDNN", ORT_PATH(lib_path));
 
     if (status != nullptr) {
       std::string error_msg = Ort::GetApi().GetErrorMessage(status);
@@ -87,7 +88,7 @@ class HipDNNMatMulTest : public ::testing::Test {
                                   const std::vector<const char*>& input_names,
                                   const char* output_name) {
     Ort::SessionOptions session_options;
-    Ort::Session session(*env_, model_path, session_options);
+    Ort::Session session(*env_, ORT_PATH(model_path), session_options);
 
     auto memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 
@@ -135,7 +136,7 @@ class HipDNNMatMulTest : public ::testing::Test {
       return {};
     }
 
-    Ort::Session session(*env_, model_path, session_options);
+    Ort::Session session(*env_, ORT_PATH(model_path), session_options);
 
     auto memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 

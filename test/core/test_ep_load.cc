@@ -5,6 +5,7 @@
 #include <string>
 
 #include "hipdnn_ep/core/ort_api.h"
+#include "test_platform.h"
 
 #ifndef HIPDNN_EP_LIB_PATH
 #define HIPDNN_EP_LIB_PATH "./libhipdnn_ep.so"
@@ -29,7 +30,7 @@ TEST_F(HipDNNEpLoadTest, RegisterEpLibrary) {
   const char* lib_path = HIPDNN_EP_LIB_PATH;
 
   OrtStatus* status = Ort::GetApi().RegisterExecutionProviderLibrary(
-      *env_, "HipDNN", lib_path);
+      *env_, "HipDNN", ORT_PATH(lib_path));
 
   if (status != nullptr) {
     std::string error_msg = Ort::GetApi().GetErrorMessage(status);
@@ -45,7 +46,7 @@ TEST_F(HipDNNEpLoadTest, GetEpDevices) {
 
   // First register the EP
   OrtStatus* status = Ort::GetApi().RegisterExecutionProviderLibrary(
-      *env_, "HipDNN", lib_path);
+      *env_, "HipDNN", ORT_PATH(lib_path));
 
   if (status != nullptr) {
     std::string error_msg = Ort::GetApi().GetErrorMessage(status);

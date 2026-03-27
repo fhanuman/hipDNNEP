@@ -8,6 +8,7 @@
 #include <numeric>
 
 #include "hipdnn_ep/core/ort_api.h"
+#include "test_platform.h"
 
 #ifndef HIPDNN_EP_LIB_PATH
 #define HIPDNN_EP_LIB_PATH "./libhipdnn_ep.so"
@@ -30,7 +31,7 @@ class HipDNNConvTest : public ::testing::Test {
     // Register EP
     const char* lib_path = HIPDNN_EP_LIB_PATH;
     OrtStatus* status = Ort::GetApi().RegisterExecutionProviderLibrary(
-        *env_, "HipDNN", lib_path);
+        *env_, "HipDNN", ORT_PATH(lib_path));
 
     if (status != nullptr) {
       std::string error_msg = Ort::GetApi().GetErrorMessage(status);
@@ -116,7 +117,7 @@ TEST_F(HipDNNConvTest, BasicConv2D) {
   std::vector<float> cpu_output;
   {
     Ort::SessionOptions session_options;
-    Ort::Session session(*env_, CONV_TEST_MODEL_PATH, session_options);
+    Ort::Session session(*env_, ORT_PATH(CONV_TEST_MODEL_PATH), session_options);
 
     auto memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
@@ -171,7 +172,7 @@ TEST_F(HipDNNConvTest, BasicConv2D) {
     }
 
     std::cout << "Creating session with HipDNN EP..." << std::endl;
-    Ort::Session session(*env_, CONV_TEST_MODEL_PATH, session_options);
+    Ort::Session session(*env_, ORT_PATH(CONV_TEST_MODEL_PATH), session_options);
     std::cout << "Session created successfully" << std::endl;
 
     auto memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
@@ -233,7 +234,7 @@ TEST_F(HipDNNConvTest, ConvWithBias) {
   std::vector<float> cpu_output;
   {
     Ort::SessionOptions session_options;
-    Ort::Session session(*env_, CONV_BIAS_TEST_MODEL_PATH, session_options);
+    Ort::Session session(*env_, ORT_PATH(CONV_BIAS_TEST_MODEL_PATH), session_options);
 
     auto memory_info =
         Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
@@ -287,7 +288,7 @@ TEST_F(HipDNNConvTest, ConvWithBias) {
     }
 
     std::cout << "Creating session with HipDNN EP (conv+bias)..." << std::endl;
-    Ort::Session session(*env_, CONV_BIAS_TEST_MODEL_PATH, session_options);
+    Ort::Session session(*env_, ORT_PATH(CONV_BIAS_TEST_MODEL_PATH), session_options);
     std::cout << "Session created successfully" << std::endl;
 
     auto memory_info =

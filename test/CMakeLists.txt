@@ -3,8 +3,12 @@
 
 # Find Python for generating test models
 # Use Python3_EXECUTABLE if set, otherwise default to local .venv
-if(NOT Python3_EXECUTABLE AND EXISTS "${CMAKE_SOURCE_DIR}/.venv/bin/python3")
-  set(Python3_EXECUTABLE "${CMAKE_SOURCE_DIR}/.venv/bin/python3")
+if(NOT Python3_EXECUTABLE)
+  if(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/.venv/Scripts/python.exe")
+    set(Python3_EXECUTABLE "${CMAKE_SOURCE_DIR}/.venv/Scripts/python.exe")
+  elseif(EXISTS "${CMAKE_SOURCE_DIR}/.venv/bin/python3")
+    set(Python3_EXECUTABLE "${CMAKE_SOURCE_DIR}/.venv/bin/python3")
+  endif()
 endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
@@ -38,6 +42,7 @@ add_executable(hipdnn_ep_tests)
 
 target_include_directories(hipdnn_ep_tests PRIVATE
   ${CMAKE_SOURCE_DIR}/include
+  ${CMAKE_SOURCE_DIR}/test
   ${ONNXRUNTIME_INCLUDE_DIR}
 )
 
@@ -46,8 +51,10 @@ target_link_libraries(hipdnn_ep_tests PRIVATE
   GTest::gtest_main
   ${ONNXRUNTIME_LIB}
   hip::host
-  dl
 )
+if(NOT WIN32)
+  target_link_libraries(hipdnn_ep_tests PRIVATE dl)
+endif()
 
 target_compile_definitions(hipdnn_ep_tests PRIVATE
   HIPDNN_EP_LIB_PATH="$<TARGET_FILE:hipdnn_ep>"

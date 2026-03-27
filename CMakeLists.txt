@@ -2,7 +2,10 @@
 # Licensed under the MIT License.
 
 cmake_minimum_required(VERSION 3.20)
-project(hipdnn_ep LANGUAGES C CXX HIP)
+project(hipdnn_ep LANGUAGES C CXX)
+if(NOT WIN32)
+  enable_language(HIP)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -70,6 +73,8 @@ list(APPEND CMAKE_PREFIX_PATH "${THEROCK_DIST}/lib/cmake")
 
 # Third-party dependencies from TheRock (nlohmann-json is required by hipdnn_sdk)
 list(APPEND CMAKE_PREFIX_PATH "${THEROCK_DIST}/../../third-party/nlohmann-json/dist/share/cmake")
+# TheRock distribution packages (Windows and packaged Linux)
+list(APPEND CMAKE_PREFIX_PATH "${THEROCK_DIST}/share/cmake")
 
 # Find HIP from TheRock
 find_package(hip REQUIRED CONFIG)
@@ -101,7 +106,11 @@ endif()
 
 # Main shared library (assembled from static libraries)
 add_library(hipdnn_ep SHARED)
-set_target_properties(hipdnn_ep PROPERTIES LINKER_LANGUAGE HIP)
+if(WIN32)
+  set_target_properties(hipdnn_ep PROPERTIES LINKER_LANGUAGE CXX)
+else()
+  set_target_properties(hipdnn_ep PROPERTIES LINKER_LANGUAGE HIP)
+endif()
 
 # Include subdirectories (each creates a static library)
 add_subdirectory(include)
@@ -109,14 +118,22 @@ add_subdirectory(src)
 add_subdirectory(tools)
 
 # Link all static libs into shared lib.
-# Core needs --whole-archive since it contains the exported entry points
-# and nothing in the shared lib directly references them.
-target_link_libraries(hipdnn_ep
-  PRIVATE
-    -Wl,--whole-archive
-    hipdnn_ep::src::core
-    -Wl,--no-whole-archive
-)
+# Core needs whole-archive since it contains the exported entry points
+# (CreateEpFactories, ReleaseEpFactory) and nothing in the shared lib
+# directly references them -- the linker would discard the object otherwise.
+if(WIN32)
+  target_link_libraries(hipdnn_ep PRIVATE hipdnn_ep::src::core)
+  target_link_options(hipdnn_ep PRIVATE
+    "/WHOLEARCHIVE:$<TARGET_FILE:hipdnn_ep_src_core>"
+  )
+else()
+  target_link_libraries(hipdnn_ep
+    PRIVATE
+      -Wl,--whole-archive
+      hipdnn_ep::src::core
+      -Wl,--no-whole-archive
+  )
+endif()
 
 # Symbol visibility
 if(UNIX AND NOT APPLE)
