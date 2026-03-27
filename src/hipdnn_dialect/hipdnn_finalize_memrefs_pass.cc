@@ -1,7 +1,7 @@
 // Copyright (c) 2026, hipDNN EP Authors. All rights reserved.
 // Licensed under the MIT License.
 
-#include "hipdnn_ep/torch_mlir_graph/passes.h"
+#include "hipdnn_ep/hipdnn_dialect/passes.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
@@ -13,7 +13,7 @@
 namespace hipdnn_ep {
 
 #define GEN_PASS_DEF_HIPDNNFINALIZEMEMREFSPASS
-#include "hipdnn_ep/torch_mlir_graph/passes.h.inc"
+#include "hipdnn_ep/hipdnn_dialect/passes.h.inc"
 
 namespace {
 

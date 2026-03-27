@@ -524,6 +524,13 @@ OrtStatus* ORT_API_CALL HipDNNEp::CompileImpl(
             .setDumpInputModule(ep->config_.dump_input_module)
             .setDumpLoweredModule(ep->config_.dump_lowered_module);
       }
+      if (ep->config_.use_onnx_graph) {
+        kernel_config.setUseOnnxGraph()
+            .setDumpInputModule(ep->config_.dump_input_module)
+            .setDumpLoweredModule(ep->config_.dump_lowered_module)
+            .setDumpIRAfterAll(ep->config_.dump_ir_after_all)
+            .setDumpIRFile(ep->config_.dump_ir_file);
+      }
       auto kernel = std::make_unique<Kernel>(ep->ort_api, ep->logger_, std::move(kernel_config));
       RETURN_IF_ERROR(kernel->BuildAndCompile(graph));
 

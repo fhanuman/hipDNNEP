@@ -13,3 +13,7 @@ mlir_tablegen(HipDNNOps.cpp.inc -gen-op-defs)
 mlir_tablegen(HipDNNDialect.h.inc -gen-dialect-decls -dialect=hipdnn)
 mlir_tablegen(HipDNNDialect.cpp.inc -gen-dialect-defs -dialect=hipdnn)
 add_public_tablegen_target(HipDNNDialectIncGen)
+
+set(LLVM_TARGET_DEFINITIONS passes.td)
+mlir_tablegen(passes.h.inc -gen-pass-decls -name HipDNNShared)
+add_public_tablegen_target(HipDNNSharedPassIncGen)

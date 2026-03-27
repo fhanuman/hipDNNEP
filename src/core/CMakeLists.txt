@@ -31,4 +31,5 @@ target_link_libraries(${LIB_NAME} PUBLIC
   hipdnn_ep::src::hipdnn_graph
   hipdnn_ep::src::blas_graph
   hipdnn_ep::src::torch_mlir_graph
+  hipdnn_ep::src::onnx_mlir_graph
 )

@@ -14,6 +14,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Options
 option(HIPDNN_EP_BUILD_TESTS "Build tests" ON)
 option(HIPDNN_EP_ENABLE_TORCH_MLIR "Enable Torch-MLIR based IR pipeline" OFF)
+option(HIPDNN_EP_ENABLE_ONNX_GRAPH "Enable ONNX-MLIR graph pipeline (generic assembly, no torch-mlir)" OFF)
 
 # Torch-MLIR configuration
 if(HIPDNN_EP_ENABLE_TORCH_MLIR)
@@ -60,6 +61,30 @@ if(HIPDNN_EP_ENABLE_TORCH_MLIR)
   if(NOT LIT_COMMAND)
     message(STATUS "lit not found - pass lit tests will not be available")
   endif()
+endif()
+
+# ONNX-MLIR graph pipeline: requires MLIR/LLVM core (no torch-mlir)
+if(HIPDNN_EP_ENABLE_ONNX_GRAPH AND NOT HIPDNN_EP_ENABLE_TORCH_MLIR)
+  set(MLIR_INSTALL_DIR "" CACHE PATH "Path to MLIR/LLVM installation (when using ONNX_GRAPH without TORCH_MLIR)")
+  if(NOT MLIR_INSTALL_DIR)
+    message(FATAL_ERROR "MLIR_INSTALL_DIR must be specified when HIPDNN_EP_ENABLE_ONNX_GRAPH is ON without TORCH_MLIR")
+  endif()
+
+  list(APPEND CMAKE_PREFIX_PATH "${MLIR_INSTALL_DIR}/lib/cmake/mlir")
+  list(APPEND CMAKE_PREFIX_PATH "${MLIR_INSTALL_DIR}/lib/cmake/llvm")
+
+  find_package(MLIR REQUIRED CONFIG)
+
+  message(STATUS "Found MLIR: ${MLIR_DIR}")
+  message(STATUS "Found LLVM: ${LLVM_DIR}")
+
+  list(APPEND CMAKE_MODULE_PATH "${MLIR_CMAKE_DIR}")
+  list(APPEND CMAKE_MODULE_PATH "${LLVM_CMAKE_DIR}")
+
+  include(TableGen)
+  include(AddLLVM)
+  include(AddMLIR)
+  include(HandleLLVMOptions)
 endif()
 
 # TheRock installation root - contains HIP, hipDNN, and other ROCm components

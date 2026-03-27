@@ -2,10 +2,11 @@
 // Licensed under the MIT License.
 
 #include <gtest/gtest.h>
-#include <vector>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <numeric>
+#include <vector>
 
 #include "hipdnn_ep/core/ort_api.h"
 #include "test_platform.h"
@@ -209,6 +210,112 @@ TEST_F(HipDNNConvTest, BasicConv2D) {
   }
 
   std::cout << "Max difference between CPU and GPU: " << max_diff << std::endl;
+}
+
+TEST_F(HipDNNConvTest, OnnxGraphBasicConv2D) {
+  ASSERT_TRUE(ep_available_) << "HipDNN EP not available";
+  ASSERT_TRUE(model_available_) << "Conv test model not available at: " << CONV_TEST_MODEL_PATH;
+
+  const int64_t N = 1, C = 1, H = 8, W = 8;
+  const std::vector<int64_t> input_shape = {N, C, H, W};
+  const size_t input_size = N * C * H * W;
+
+  std::vector<float> input_data(input_size);
+  for (size_t i = 0; i < input_size; ++i) {
+    input_data[i] = static_cast<float>(i % 10) / 10.0f;
+  }
+
+  // CPU reference
+  std::vector<float> cpu_output;
+  {
+    Ort::SessionOptions session_options;
+    Ort::Session session(*env_, ORT_PATH(CONV_TEST_MODEL_PATH), session_options);
+
+    auto memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
+        memory_info, input_data.data(), input_size, input_shape.data(), input_shape.size());
+
+    const char* input_names[] = {"X"};
+    const char* output_names[] = {"Y"};
+
+    auto output_tensors = session.Run(Ort::RunOptions{}, input_names, &input_tensor, 1, output_names, 1);
+
+    ASSERT_EQ(output_tensors.size(), 1);
+    auto& output_tensor = output_tensors[0];
+    size_t output_size = output_tensor.GetTensorTypeAndShapeInfo().GetElementCount();
+
+    const float* output_data = output_tensor.GetTensorData<float>();
+    cpu_output.assign(output_data, output_data + output_size);
+  }
+
+  // GPU via ONNX graph MLIR path
+  std::vector<float> gpu_output;
+  {
+    std::vector<Ort::ConstEpDevice> devices = env_->GetEpDevices();
+    ASSERT_FALSE(devices.empty()) << "No EP devices found";
+
+    const OrtEpDevice* hipdnn_device = nullptr;
+    for (const auto& device : devices) {
+      if (device.EpName() == std::string("HipDNN")) {
+        hipdnn_device = static_cast<const OrtEpDevice*>(device);
+        break;
+      }
+    }
+    ASSERT_NE(hipdnn_device, nullptr) << "No HipDNN device found";
+
+    Ort::SessionOptions session_options;
+    session_options.AddConfigEntry("hipdnn.use_onnx_graph", "1");
+    if (std::getenv("HIPDNN_TEST_DUMP_IR")) {
+      session_options.AddConfigEntry("hipdnn.dump_input_module", "1");
+      session_options.AddConfigEntry("hipdnn.dump_ir_after_all", "1");
+      session_options.AddConfigEntry("hipdnn.dump_lowered_module", "1");
+    }
+
+    OrtStatus* status = Ort::GetApi().SessionOptionsAppendExecutionProvider_V2(
+        session_options, *env_, &hipdnn_device, 1, nullptr, nullptr, 0);
+
+    if (status != nullptr) {
+      std::string error_msg = Ort::GetApi().GetErrorMessage(status);
+      Ort::GetApi().ReleaseStatus(status);
+      FAIL() << "Failed to add HipDNN EP: " << error_msg;
+    }
+
+    std::cout << "Creating session with HipDNN EP (ONNX graph path)..." << std::endl;
+    Ort::Session session(*env_, ORT_PATH(CONV_TEST_MODEL_PATH), session_options);
+    std::cout << "Session created successfully" << std::endl;
+
+    auto memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
+        memory_info, input_data.data(), input_size, input_shape.data(), input_shape.size());
+
+    const char* input_names[] = {"X"};
+    const char* output_names[] = {"Y"};
+
+    std::cout << "Running inference (ONNX graph path)..." << std::endl;
+    auto output_tensors = session.Run(Ort::RunOptions{}, input_names, &input_tensor, 1, output_names, 1);
+    std::cout << "Inference completed" << std::endl;
+
+    ASSERT_EQ(output_tensors.size(), 1);
+    auto& output_tensor = output_tensors[0];
+    size_t output_size = output_tensor.GetTensorTypeAndShapeInfo().GetElementCount();
+
+    const float* output_data = output_tensor.GetTensorData<float>();
+    gpu_output.assign(output_data, output_data + output_size);
+
+    std::cout << "GPU output size (ONNX graph): " << output_size << std::endl;
+  }
+
+  ASSERT_EQ(cpu_output.size(), gpu_output.size()) << "Output size mismatch";
+
+  float max_diff = 0.0f;
+  for (size_t i = 0; i < cpu_output.size(); ++i) {
+    float diff = std::abs(cpu_output[i] - gpu_output[i]);
+    max_diff = std::max(max_diff, diff);
+    EXPECT_NEAR(cpu_output[i], gpu_output[i], 1e-4f)
+        << "Mismatch at index " << i << ": CPU=" << cpu_output[i] << ", GPU=" << gpu_output[i];
+  }
+
+  std::cout << "Max difference between CPU and GPU (ONNX graph): " << max_diff << std::endl;
 }
 
 TEST_F(HipDNNConvTest, ConvWithBias) {

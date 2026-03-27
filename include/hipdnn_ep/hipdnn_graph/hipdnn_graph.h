@@ -13,7 +13,7 @@
 struct hipdnnHandle;
 typedef hipdnnHandle* hipdnnHandle_t;
 
-#ifdef HIPDNN_EP_HAS_TORCH_MLIR
+#if defined(HIPDNN_EP_HAS_TORCH_MLIR) || defined(HIPDNN_EP_HAS_ONNX_GRAPH)
 namespace mlir {
 class Region;
 }  // namespace mlir
@@ -51,14 +51,20 @@ class HipDNNGraph {
                const std::vector<Ort::ConstNode>& nodes);
 
 #ifdef HIPDNN_EP_HAS_TORCH_MLIR
-  /// @brief Build the graph from an MLIR hipdnn.graph region
+  /// @brief Build the graph from an MLIR hipdnn.graph region (torch-mlir types)
   ///
-  /// This builds the hipDNN graph structure but does not compile it.
-  /// Call Compile() after Build() to finalize the graph for execution.
-  ///
-  /// @param region The region containing torch.aten ops
-  /// @return Status::Success() on success, Status::Failure() with message on error
+  /// @param region The region containing torch.aten ops with !torch.vtensor types
   Status Build(mlir::Region& region);
+#endif
+
+#ifdef HIPDNN_EP_HAS_ONNX_GRAPH
+  /// @brief Build the graph from an MLIR region with generic ONNX ops
+  ///
+  /// Uses standard RankedTensorType and extracts ONNX-style attributes
+  /// (strides, pads, dilations as ArrayAttr).
+  ///
+  /// @param region The region containing onnx.* ops with tensor<...> types
+  Status BuildFromOnnxMLIR(mlir::Region& region);
 #endif
 
   /// @brief Compile the built graph for execution

@@ -30,6 +30,38 @@ OrtStatus* Kernel::BuildAndCompile(Ort::ConstGraph graph) {
   std::vector<Ort::ConstValueInfo> graph_outputs = graph.GetOutputs();
   std::vector<Ort::ConstNode> nodes = graph.GetNodes();
 
+  // Use ONNX-MLIR graph path (generic assembly) if requested
+  if (config_.useOnnxGraph()) {
+#ifndef HIPDNN_EP_HAS_ONNX_GRAPH
+    RETURN_ERROR(ort_api_, ORT_EP_FAIL,
+                 "ONNX graph path requested but hipDNN EP was built without "
+                 "HIPDNN_EP_ENABLE_ONNX_GRAPH");
+#endif
+    if (config_.getHipDNNHandle() == nullptr) {
+      RETURN_ERROR(ort_api_, ORT_EP_FAIL, "hipDNN handle is not set for ONNX graph path");
+    }
+
+    onnx_ir_builder_ = std::make_unique<OnnxIRBuilder>();
+    if (!onnx_ir_builder_->BuildModule(graph_inputs, graph_outputs, nodes)) {
+      RETURN_ERROR(ort_api_, ORT_EP_FAIL, "Failed to build ONNX-MLIR module");
+    }
+
+    if (config_.dumpInputModule()) {
+      std::cout << onnx_ir_builder_->PrintModule() << std::flush;
+    }
+
+    if (!onnx_ir_builder_->RunPipeline(config_.getHipDNNHandle(),
+                                       config_.dumpIRAfterAll(),
+                                       config_.dumpIRFile())) {
+      RETURN_ERROR(ort_api_, ORT_EP_FAIL, "Failed to run ONNX-to-hipDNN pipeline");
+    }
+
+    if (config_.dumpLoweredModule()) {
+      std::cout << onnx_ir_builder_->PrintModule() << std::flush;
+    }
+    return nullptr;
+  }
+
   // Use Torch-MLIR path if requested
   if (config_.useTorchMlir()) {
     if (config_.getHipDNNHandle() == nullptr) {
@@ -85,6 +117,24 @@ OrtStatus* Kernel::BuildAndCompile(Ort::ConstGraph graph) {
 }
 
 OrtStatus* Kernel::Execute(OrtKernelContext* kernel_ctx) {
+  // ONNX-MLIR graph path: compiled graphs stored in onnx_ir_builder_.
+  // Currently only single-graph partitions are supported (one fused op per
+  // kernel). Fail explicitly if the pipeline produced more than one graph.
+  if (onnx_ir_builder_ && onnx_ir_builder_->GetCompiledGraphCount() > 0) {
+    if (onnx_ir_builder_->GetCompiledGraphCount() != 1) {
+      RETURN_ERROR(
+          ort_api_, ORT_EP_FAIL,
+          "ONNX graph path: expected exactly 1 compiled graph, got "
+              << onnx_ir_builder_->GetCompiledGraphCount());
+    }
+    auto* graph = onnx_ir_builder_->GetCompiledGraph("hipdnn_graph_0");
+    if (!graph) {
+      RETURN_ERROR(ort_api_, ORT_EP_FAIL,
+                   "ONNX graph path: compiled graph 'hipdnn_graph_0' not found");
+    }
+    return HIPDNN_STATUS_TO_ORT(ort_api_, graph->Execute(kernel_ctx));
+  }
+
   if (blas_graph_) {
     return blas_graph_->Execute(kernel_ctx);
   }

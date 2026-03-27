@@ -5,6 +5,7 @@
 
 #include "hipdnn_ep/blas_graph/blas_graph.h"
 #include "hipdnn_ep/hipdnn_graph/hipdnn_graph.h"
+#include "hipdnn_ep/onnx_mlir_graph/ir_builder.h"
 #include "hipdnn_ep/torch_mlir_graph/ir_builder.h"
 
 #include <memory>
@@ -37,6 +38,13 @@ struct KernelConfig {
   }
   bool useTorchMlir() const { return use_torch_mlir_; }
 
+  // ONNX-MLIR graph (generic assembly)
+  KernelConfig& setUseOnnxGraph(bool value = true) {
+    use_onnx_graph_ = value;
+    return *this;
+  }
+  bool useOnnxGraph() const { return use_onnx_graph_; }
+
   KernelConfig& setDumpInputModule(bool value = true) {
     dump_input_module_ = value;
     return *this;
@@ -49,12 +57,27 @@ struct KernelConfig {
   }
   bool dumpLoweredModule() const { return dump_lowered_module_; }
 
+  KernelConfig& setDumpIRAfterAll(bool value = true) {
+    dump_ir_after_all_ = value;
+    return *this;
+  }
+  bool dumpIRAfterAll() const { return dump_ir_after_all_; }
+
+  KernelConfig& setDumpIRFile(const std::string& path) {
+    dump_ir_file_ = path;
+    return *this;
+  }
+  const std::string& dumpIRFile() const { return dump_ir_file_; }
+
  private:
   hipdnnHandle_t hipdnn_handle_{nullptr};
   hipblaslt_handle_t hipblaslt_handle_{nullptr};
   bool use_torch_mlir_{false};
+  bool use_onnx_graph_{false};
   bool dump_input_module_{false};
   bool dump_lowered_module_{false};
+  bool dump_ir_after_all_{false};
+  std::string dump_ir_file_;
 };
 
 /// @brief Generic kernel that builds and executes hipDNN graphs or hipBLAS-LT matmuls
@@ -81,6 +104,9 @@ struct Kernel {
 
   // Torch-MLIR support
   std::unique_ptr<IRBuilder> ir_builder_;
+
+  // ONNX-MLIR graph support (generic assembly)
+  std::unique_ptr<OnnxIRBuilder> onnx_ir_builder_;
 };
 
 }  // namespace hipdnn_ep

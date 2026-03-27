@@ -12,11 +12,19 @@
 #include <string>
 #include <unordered_map>
 
-#ifdef HIPDNN_EP_HAS_TORCH_MLIR
+#if defined(HIPDNN_EP_HAS_TORCH_MLIR) || defined(HIPDNN_EP_HAS_ONNX_GRAPH)
+// Windows COM headers define `interface` as a macro, which collides with MLIR
+// parameter names (e.g. AttrTypeSubElements.h).
+#ifdef _WIN32
+#undef interface
+#endif
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/IR/Region.h"
+#endif
+
+#ifdef HIPDNN_EP_HAS_TORCH_MLIR
 #include "torch-mlir/Dialect/Torch/IR/TorchOps.h"
 #include "torch-mlir/Dialect/Torch/IR/TorchTypes.h"
 #endif
@@ -703,15 +711,13 @@ Status AddNode(
   return Status::Failure("Unsupported op type: " + op_type);
 }
 
-#ifdef HIPDNN_EP_HAS_TORCH_MLIR
+#if defined(HIPDNN_EP_HAS_TORCH_MLIR) || defined(HIPDNN_EP_HAS_ONNX_GRAPH)
 
-// Result struct for GetTensorInfo
 struct TensorInfo {
   std::vector<int64_t> shape;
   hipdnn_frontend::DataType dtype;
 };
 
-// Convert MLIR element type to hipDNN data type
 mlir::FailureOr<hipdnn_frontend::DataType> MLIRTypeToHipDNNDataType(
     mlir::Location loc,
     mlir::Type type) {
@@ -724,6 +730,10 @@ mlir::FailureOr<hipdnn_frontend::DataType> MLIRTypeToHipDNNDataType(
   }
   return mlir::emitError(loc) << "unsupported element type: " << type;
 }
+
+#endif  // HIPDNN_EP_HAS_TORCH_MLIR || HIPDNN_EP_HAS_ONNX_GRAPH
+
+#ifdef HIPDNN_EP_HAS_TORCH_MLIR
 
 // Extract shape and element type from torch.vtensor type
 mlir::FailureOr<TensorInfo> GetTensorInfo(mlir::Location loc, mlir::Type type) {
@@ -1072,6 +1082,170 @@ Status AddNodeFromMLIR(hipdnn_frontend::graph::Graph& graph,
 
 #endif  // HIPDNN_EP_HAS_TORCH_MLIR
 
+#ifdef HIPDNN_EP_HAS_ONNX_GRAPH
+
+// Extract shape and element type from standard RankedTensorType.
+mlir::FailureOr<TensorInfo> GetTensorInfoStandard(mlir::Location loc,
+                                                  mlir::Type type) {
+  auto ranked = mlir::dyn_cast<mlir::RankedTensorType>(type);
+  if (!ranked) {
+    return mlir::emitError(loc) << "expected RankedTensorType, got: " << type;
+  }
+  if (!ranked.hasStaticShape()) {
+    return mlir::emitError(loc) << "RankedTensorType has dynamic shape";
+  }
+
+  TensorInfo info;
+  auto shape = ranked.getShape();
+  info.shape.assign(shape.begin(), shape.end());
+
+  auto dtype = MLIRTypeToHipDNNDataType(loc, ranked.getElementType());
+  if (mlir::failed(dtype))
+    return mlir::failure();
+  info.dtype = *dtype;
+  return info;
+}
+
+// Create TensorAttributes from standard RankedTensorType.
+mlir::FailureOr<TensorAttrPtr> CreateTensorAttrFromStandardMLIR(
+    mlir::Location loc, mlir::Type type, int64_t uid,
+    const std::string& name) {
+  using hipdnn_frontend::graph::TensorAttributes;
+
+  auto info = GetTensorInfoStandard(loc, type);
+  if (mlir::failed(info))
+    return mlir::failure();
+
+  auto attr = std::make_shared<TensorAttributes>();
+  attr->set_uid(uid)
+      .set_name(name)
+      .set_data_type(info->dtype)
+      .set_dim(info->shape)
+      .set_stride(ComputeStrides(info->shape));
+
+  return attr;
+}
+
+// Extract integer values from an ArrayAttr of IntegerAttr.
+static std::vector<int64_t> ExtractI64Array(mlir::ArrayAttr arr) {
+  std::vector<int64_t> result;
+  if (!arr)
+    return result;
+  for (auto a : arr)
+    result.push_back(mlir::cast<mlir::IntegerAttr>(a).getInt());
+  return result;
+}
+
+// Add Conv operation from an onnx.Conv op to hipDNN graph.
+// Extracts ONNX-style attributes (strides, pads, dilations as ArrayAttr).
+Status AddConvNodeFromOnnxMLIR(hipdnn_frontend::graph::Graph& graph,
+                               mlir::Operation* op,
+                               const std::vector<TensorAttrPtr>& input_attrs,
+                               TensorAttrPtr& output_attr,
+                               int64_t& next_uid) {
+  using namespace hipdnn_frontend::graph;
+  using hipdnn_frontend::ConvolutionMode;
+  using hipdnn_frontend::PointwiseMode;
+
+  if (input_attrs.size() < 2) {
+    return Status::Failure("onnx.Conv requires at least 2 input tensor attrs");
+  }
+
+  const auto& x_attr = input_attrs[0];
+  const auto& w_attr = input_attrs[1];
+
+  if (IsScalarAttr(x_attr) || IsScalarAttr(w_attr)) {
+    return Status::Failure("onnx.Conv inputs must be tensors, not scalars");
+  }
+
+  ConvLayout layout = ConvLayout::NCHW;
+
+  // Extract ONNX attributes via generic Operation* API.
+  std::vector<int64_t> strides = {1, 1};
+  std::vector<int64_t> pads = {0, 0, 0, 0};
+  std::vector<int64_t> dilations = {1, 1};
+
+  if (auto arr = op->getAttrOfType<mlir::ArrayAttr>("strides")) {
+    auto vals = ExtractI64Array(arr);
+    if (vals.size() != 2)
+      return Status::Failure("onnx.Conv: expected 2 strides, got " +
+                             std::to_string(vals.size()));
+    strides = vals;
+  }
+  if (auto arr = op->getAttrOfType<mlir::ArrayAttr>("pads")) {
+    auto vals = ExtractI64Array(arr);
+    if (vals.size() == 4) {
+      pads = vals;
+    } else if (vals.size() == 2) {
+      pads = {vals[0], vals[1], vals[0], vals[1]};
+    } else {
+      return Status::Failure("onnx.Conv: expected 2 or 4 pads, got " +
+                             std::to_string(vals.size()));
+    }
+  }
+  if (auto arr = op->getAttrOfType<mlir::ArrayAttr>("dilations")) {
+    auto vals = ExtractI64Array(arr);
+    if (vals.size() != 2)
+      return Status::Failure("onnx.Conv: expected 2 dilations, got " +
+                             std::to_string(vals.size()));
+    dilations = vals;
+  }
+
+  auto compute_dtype =
+      GetComputeDataType(x_attr->get_data_type(), w_attr->get_data_type());
+  if (!compute_dtype.has_value()) {
+    return Status::Failure("Unsupported data type combination for Conv compute");
+  }
+
+  ConvFpropAttributes conv_attrs;
+  conv_attrs.set_padding({pads[0], pads[1]})
+      .set_stride({strides[0], strides[1]})
+      .set_dilation({dilations[0], dilations[1]})
+      .set_convolution_mode(ConvolutionMode::CROSS_CORRELATION)
+      .set_compute_data_type(compute_dtype.value());
+
+  output_attr = graph.conv_fprop(x_attr, w_attr, conv_attrs);
+
+  // Optional bias (3rd input).
+  if (input_attrs.size() >= 3) {
+    auto dtype = compute_dtype.value();
+    output_attr->set_data_type(dtype);
+    auto bias = input_attrs[2];
+    auto reshape_status = ReshapeBiasForConv(bias, layout);
+    if (reshape_status.failed())
+      return reshape_status;
+
+    PointwiseAttributes add;
+    add.set_mode(PointwiseMode::ADD).set_compute_data_type(dtype);
+    output_attr = graph.pointwise(output_attr, bias, add);
+  }
+
+  return Status::Success();
+}
+
+// Dispatch generic ONNX MLIR op to appropriate node builder.
+Status AddNodeFromOnnxMLIR(hipdnn_frontend::graph::Graph& graph,
+                           mlir::Operation* op,
+                           const std::vector<TensorAttrPtr>& input_attrs,
+                           std::vector<TensorAttrPtr>& output_attrs,
+                           int64_t& next_uid) {
+  llvm::StringRef op_name = op->getName().getStringRef();
+
+  if (op_name == "onnx.Conv") {
+    TensorAttrPtr y_attr;
+    auto status =
+        AddConvNodeFromOnnxMLIR(graph, op, input_attrs, y_attr, next_uid);
+    if (status.failed())
+      return status;
+    output_attrs.push_back(y_attr);
+    return Status::Success();
+  }
+
+  return Status::Failure("Unsupported ONNX MLIR op: " + op_name.str());
+}
+
+#endif  // HIPDNN_EP_HAS_ONNX_GRAPH
+
 }  // namespace
 
 //
@@ -1087,6 +1261,10 @@ struct HipDNNGraphImpl {
 
 #ifdef HIPDNN_EP_HAS_TORCH_MLIR
   Status Build(mlir::Region& region);
+#endif
+
+#ifdef HIPDNN_EP_HAS_ONNX_GRAPH
+  Status BuildFromOnnxMLIR(mlir::Region& region);
 #endif
 
   Status Compile();
@@ -1357,6 +1535,117 @@ Status HipDNNGraphImpl::Build(mlir::Region& region) {
 }
 #endif  // HIPDNN_EP_HAS_TORCH_MLIR
 
+#ifdef HIPDNN_EP_HAS_ONNX_GRAPH
+Status HipDNNGraphImpl::BuildFromOnnxMLIR(mlir::Region& region) {
+  using namespace hipdnn_frontend::graph;
+
+  if (region.empty()) {
+    return Status::Failure("Empty region in onnx MLIR graph");
+  }
+
+  mlir::Block& block = region.front();
+
+  auto* terminator = block.getTerminator();
+  if (!terminator) {
+    return Status::Failure("Region has no terminator");
+  }
+
+  output_shapes_.reserve(terminator->getNumOperands());
+  for (mlir::Value output : terminator->getOperands()) {
+    auto info = GetTensorInfoStandard(output.getLoc(), output.getType());
+    if (mlir::failed(info)) {
+      return Status::Failure("Failed to get tensor info for output");
+    }
+    output_shapes_.push_back(info->shape);
+  }
+
+  graph_ = std::make_unique<Graph>();
+
+  llvm::DenseMap<mlir::Value, TensorAttrPtr> value_map;
+
+  // Process block arguments as graph inputs (standard RankedTensorType).
+  for (auto [idx, arg] : llvm::enumerate(block.getArguments())) {
+    if (!mlir::isa<mlir::RankedTensorType>(arg.getType()))
+      continue;
+
+    std::string name = "input_" + std::to_string(idx);
+    auto attr = CreateTensorAttrFromStandardMLIR(arg.getLoc(), arg.getType(),
+                                                 next_uid_++, name);
+    if (mlir::failed(attr)) {
+      return Status::Failure("Failed to create tensor attr for input " +
+                             std::to_string(idx));
+    }
+    (*attr)->set_is_virtual(false);
+    value_map[arg] = *attr;
+    input_uids_.push_back((*attr)->get_uid());
+  }
+
+  for (mlir::Operation& op : block.without_terminator()) {
+    if (op.getNumResults() == 0)
+      continue;
+
+    bool has_tensor_result = false;
+    for (mlir::Value result : op.getResults()) {
+      if (mlir::isa<mlir::RankedTensorType>(result.getType())) {
+        has_tensor_result = true;
+        break;
+      }
+    }
+    if (!has_tensor_result)
+      continue;
+
+    std::vector<TensorAttrPtr> input_attrs;
+    for (mlir::Value operand : op.getOperands()) {
+      auto it = value_map.find(operand);
+      if (it != value_map.end()) {
+        input_attrs.push_back(it->second);
+      }
+    }
+
+    // All ONNX ops are Fusilli-compatible for now (conv only).
+    all_fusilli_compatible_ = true;
+
+    std::vector<TensorAttrPtr> output_attrs;
+    auto status =
+        AddNodeFromOnnxMLIR(*graph_, &op, input_attrs, output_attrs, next_uid_);
+    if (status.failed())
+      return status;
+
+    size_t tensor_result_idx = 0;
+    for (mlir::Value result : op.getResults()) {
+      if (!mlir::isa<mlir::RankedTensorType>(result.getType()))
+        continue;
+      if (tensor_result_idx >= output_attrs.size())
+        break;
+
+      TensorAttrPtr& attr = output_attrs[tensor_result_idx++];
+      auto info = GetTensorInfoStandard(result.getLoc(), result.getType());
+      if (mlir::failed(info)) {
+        return Status::Failure("Failed to get tensor info for op result");
+      }
+      attr->set_uid(next_uid_++)
+          .set_name("v" + std::to_string(attr->get_uid()))
+          .set_data_type(info->dtype)
+          .set_dim(info->shape)
+          .set_stride(ComputeStrides(info->shape));
+      value_map[result] = attr;
+    }
+  }
+
+  output_uids_.reserve(terminator->getNumOperands());
+  for (mlir::Value output : terminator->getOperands()) {
+    auto it = value_map.find(output);
+    if (it == value_map.end()) {
+      return Status::Failure("Output value not found in value map");
+    }
+    it->second->set_is_virtual(false);
+    output_uids_.push_back(it->second->get_uid());
+  }
+
+  return Status::Success();
+}
+#endif  // HIPDNN_EP_HAS_ONNX_GRAPH
+
 Status HipDNNGraphImpl::Compile() {
   using hipdnn_frontend::HeuristicMode;
 
@@ -1471,6 +1760,12 @@ Status HipDNNGraph::Build(
 #ifdef HIPDNN_EP_HAS_TORCH_MLIR
 Status HipDNNGraph::Build(mlir::Region& region) {
   return impl_->Build(region);
+}
+#endif
+
+#ifdef HIPDNN_EP_HAS_ONNX_GRAPH
+Status HipDNNGraph::BuildFromOnnxMLIR(mlir::Region& region) {
+  return impl_->BuildFromOnnxMLIR(region);
 }
 #endif
 

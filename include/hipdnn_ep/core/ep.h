@@ -25,8 +25,11 @@ class HipDNNEp : public OrtEp, public ApiPtrs {
   struct Config {
     bool enable_ep_context{false};
     bool use_torch_mlir{false};
+    bool use_onnx_graph{false};
     bool dump_input_module{false};
     bool dump_lowered_module{false};
+    bool dump_ir_after_all{false};
+    std::string dump_ir_file;
   };
 
   HipDNNEp(HipDNNEpFactory& factory, const Config& config, const OrtLogger& logger);

@@ -204,17 +204,35 @@ OrtStatus* ORT_API_CALL HipDNNEpFactory::CreateEpImpl(
   std::string use_torch_mlir;
   RETURN_IF_ERROR(GetSessionConfigEntryOrDefault(*session_options, "hipdnn.use_torch_mlir", "0", use_torch_mlir));
 
+  std::string use_onnx_graph;
+  RETURN_IF_ERROR(GetSessionConfigEntryOrDefault(*session_options, "hipdnn.use_onnx_graph", "0", use_onnx_graph));
+
   std::string dump_input_module;
   RETURN_IF_ERROR(GetSessionConfigEntryOrDefault(*session_options, "hipdnn.dump_input_module", "0", dump_input_module));
 
   std::string dump_lowered_module;
   RETURN_IF_ERROR(GetSessionConfigEntryOrDefault(*session_options, "hipdnn.dump_lowered_module", "0", dump_lowered_module));
 
+  std::string dump_ir_after_all;
+  RETURN_IF_ERROR(GetSessionConfigEntryOrDefault(*session_options, "hipdnn.dump_ir_after_all", "0", dump_ir_after_all));
+
+  std::string dump_ir_file;
+  RETURN_IF_ERROR(GetSessionConfigEntryOrDefault(*session_options, "hipdnn.dump_ir_file", "", dump_ir_file));
+
   HipDNNEp::Config config{};
   config.enable_ep_context = (ep_context_enable == "1");
   config.use_torch_mlir = (use_torch_mlir == "1");
+  config.use_onnx_graph = (use_onnx_graph == "1");
   config.dump_input_module = (dump_input_module == "1");
   config.dump_lowered_module = (dump_lowered_module == "1");
+  config.dump_ir_after_all = (dump_ir_after_all == "1");
+  config.dump_ir_file = dump_ir_file;
+
+  if (config.use_torch_mlir && config.use_onnx_graph) {
+    return factory->ort_api.CreateStatus(
+        ORT_INVALID_ARGUMENT,
+        "Cannot enable both hipdnn.use_torch_mlir and hipdnn.use_onnx_graph");
+  }
 
   auto hipdnn_ep = std::make_unique<HipDNNEp>(*factory, config, *logger);
   *ep = hipdnn_ep.release();

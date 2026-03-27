@@ -168,6 +168,8 @@ These options are set via `OrtSessionOptions::AddConfigEntry`:
 | `hipdnn.use_torch_mlir` | `"0"` | Enable the Torch-MLIR compilation path |
 | `hipdnn.dump_input_module` | `"0"` | Print MLIR to stdout after building the input module (before the offload pipeline) |
 | `hipdnn.dump_lowered_module` | `"0"` | Print MLIR to stdout after running the offload pipeline |
+| `hipdnn.dump_ir_after_all` | `"0"` | Print MLIR to stderr after every pass in the pipeline (requires ONNX graph path) |
+| `hipdnn.dump_ir_file` | `""` | Write all per-pass MLIR IR to this file (e.g. `"./pipeline.mlir"`). Overrides `dump_ir_after_all` when set. |
 
 ### Debugging with `hipdnn-ep-opt`
 

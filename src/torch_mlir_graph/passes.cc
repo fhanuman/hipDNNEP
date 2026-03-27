@@ -7,6 +7,7 @@
 
 #include "hipdnn_ep/hipdnn_dialect/BufferizableOpInterfaceImpl.h"
 #include "hipdnn_ep/hipdnn_dialect/HipDNNDialect.h"
+#include "hipdnn_ep/hipdnn_dialect/passes.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Arith/Transforms/BufferizableOpInterfaceImpl.h"
